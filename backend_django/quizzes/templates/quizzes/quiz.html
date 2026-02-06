@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Quiz</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+</head>
+<body>
+
+<div class="header">
+    <h2>{{ attempt.quiz.title }}</h2>
+    <p>Time Left: <span id="time">--:--</span></p>
+</div>
+
+<div id="proctorWarning" style="display:none; background:#fff3cd; padding:10px; margin:10px; border:1px solid #ffeeba;"></div>
+
+<div class="container">
+    <div class="nav-panel">
+        <h3>Questions</h3>
+        <div id="palette"></div>
+    </div>
+
+    <div class="question-panel">
+        <h3 id="question-text"></h3>
+        <div id="options"></div>
+
+        <br>
+        <button onclick="prevQuestion()">Previous</button>
+        <button onclick="nextQuestion()">Next</button>
+
+        <br><br>
+        <button onclick="markForReview()">Mark for Review</button>
+        <button onclick="clearAnswer()">Clear Answer</button>
+
+        <br><br>
+        <button id="finalSubmitBtn" style="display:none;" onclick="safeSubmit()">Final Submit</button>
+    </div>
+</div>
+
+{{ questions_json|json_script:"questions-data" }}
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+  const ATTEMPT_ID = "{{ attempt.id }}";
+  const CSRF_TOKEN = document.querySelector("meta[name='csrf-token']").content;
+  const questions = JSON.parse(document.getElementById("questions-data").textContent);
+
+  let current = 0;
+  let answers = {};
+  let marked = new Set();
+
+  function renderPalette() {
+    const p = document.getElementById("palette");
+    p.innerHTML = "";
+    questions.forEach((q, i) => {
+      const btn = document.createElement("button");
+      btn.textContent = i + 1;
+      btn.onclick = () => loadQuestion(i);
+      btn.id = "qbtn-" + i;
+      btn.className = "unanswered";
+      p.appendChild(btn);
+    });
+  }
+
+  function loadQuestion(i) {
+    current = i;
+    document.getElementById("question-text").innerText = questions[i].text;
+
+    const optDiv = document.getElementById("options");
+    optDiv.innerHTML = "";
+
+    questions[i].options.forEach(opt => {
+      const label = document.createElement("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "opt";
+      radio.checked = answers[i] == opt.id;
+
+      radio.onclick = () => {
+        answers[i] = opt.id;
+        updatePalette();
+        autosave(questions[i].id, opt.id);
+      };
+
+      label.appendChild(radio);
+      label.append(" " + opt.text);
+      optDiv.appendChild(label);
+      optDiv.appendChild(document.createElement("br"));
+    });
+  }
+
+  function updatePalette() {
+    questions.forEach((_, i) => {
+      const btn = document.getElementById("qbtn-" + i);
+      if (marked.has(i)) btn.className = "marked";
+      else if (answers[i]) btn.className = "answered";
+      else btn.className = "unanswered";
+    });
+  }
+
+  window.nextQuestion = () => current < questions.length - 1 && loadQuestion(current + 1);
+  window.prevQuestion = () => current > 0 && loadQuestion(current - 1);
+  window.markForReview = () => (marked.add(current), updatePalette());
+  window.clearAnswer = () => { delete answers[current]; updatePalette(); loadQuestion(current); };
+
+  function autosave(qid, ans) {
+    fetch("/quiz/api/autosave/", {
+      method: "POST",
+      headers: {"Content-Type": "application/json","X-CSRFToken": CSRF_TOKEN},
+      body: JSON.stringify({ attempt_id: ATTEMPT_ID, question_id: qid, answer: ans })
+    });
+  }
+
+  fetch(`/quiz/api/answers/?attempt_id=${ATTEMPT_ID}`)
+    .then(r => r.json())
+    .then(data => {
+      Object.entries(data.answers || {}).forEach(([qid, ans]) => {
+        const idx = questions.findIndex(q => q.id == qid);
+        if (idx !== -1) answers[idx] = ans;
+      });
+      renderPalette();
+      loadQuestion(0);
+    });
+
+  const TOTAL_TIME = parseInt("{{ attempt.quiz.duration_minutes }}", 10) * 60;
+  const SHOW_SUBMIT_AT = 10 * 60;
+  let timeLeft = TOTAL_TIME;
+
+  setInterval(() => {
+    timeLeft--;
+    const min = Math.floor(timeLeft / 60);
+    const sec = timeLeft % 60;
+    document.getElementById("time").innerText = `${min}:${sec.toString().padStart(2, "0")}`;
+    if (timeLeft <= SHOW_SUBMIT_AT) document.getElementById("finalSubmitBtn").style.display = "inline-block";
+    if (timeLeft <= 0) safeSubmit();
+  }, 1000);
+
+  window.safeSubmit = function () {
+    fetch("/quiz/api/submit/", {
+      method: "POST",
+      headers: {"Content-Type": "application/json","X-CSRFToken": CSRF_TOKEN},
+      body: JSON.stringify({ attempt_id: ATTEMPT_ID })
+    }).then(() => {
+      alert("Quiz submitted!");
+      window.location.href = "/quiz/login/";
+    });
+  };
+
+  function logProctorEvent(type) {
+    fetch("/quiz/api/proctor/log/", {
+      method: "POST",
+      headers: {"Content-Type": "application/json","X-CSRFToken": CSRF_TOKEN},
+      body: JSON.stringify({ attempt_id: ATTEMPT_ID, event_type: type })
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => document.hidden && logProctorEvent("TAB_SWITCH"));
+  window.addEventListener("blur", () => logProctorEvent("BLUR"));
+  window.addEventListener("focus", () => logProctorEvent("FOCUS"));
+
+  renderPalette();
+  loadQuestion(0);
+});
+</script>
+
+</body>
+</html>

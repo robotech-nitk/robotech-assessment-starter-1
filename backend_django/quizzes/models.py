@@ -1,7 +1,6 @@
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
-import uuid
 
 class Quiz(models.Model):
     title = models.CharField(max_length=200)
@@ -102,3 +101,39 @@ class QuizAttempt(models.Model):
         now = timezone.now()
         remaining = (self.end_time - now).total_seconds()
         return max(0, int(remaining))
+
+
+# =========================
+# Part A – Per-question Auto-save (Normalized)
+# =========================
+class Answer(models.Model):
+    attempt = models.ForeignKey(QuizAttempt, on_delete=models.CASCADE, related_name='saved_answers')
+    question = models.ForeignKey(Question, on_delete=models.CASCADE)
+    answer_text = models.TextField(null=True, blank=True)
+    last_saved_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("attempt", "question")
+
+    def __str__(self):
+        return f"Attempt {self.attempt_id} – Q{self.question_id}"
+
+
+# =========================
+# Part C – Proctoring Logs
+# =========================
+class ProctorEvent(models.Model):
+    EVENT_TYPES = [
+        ("TAB_SWITCH", "Tab Switch"),
+        ("BLUR", "Window Blur"),
+        ("FOCUS", "Window Focus"),
+    ]
+
+    attempt = models.ForeignKey(QuizAttempt, on_delete=models.CASCADE, related_name='proctor_events')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    event_type = models.CharField(max_length=20, choices=EVENT_TYPES)
+    created_at = models.DateTimeField(auto_now_add=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    def __str__(self):
+        return f"{self.event_type} – Attempt {self.attempt_id}"
